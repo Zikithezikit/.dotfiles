@@ -5,6 +5,9 @@ return {
   {
     "folke/noice.nvim",
     opts = function(_, opts)
+      -- classic cmdline at the bottom instead of the centered popup
+      opts.cmdline = vim.tbl_deep_extend("force", opts.cmdline or {}, { view = "cmdline" })
+      opts.presets = vim.tbl_deep_extend("force", opts.presets or {}, { command_palette = false, lsp_doc_border = true })
       opts.routes = opts.routes or {}
       table.insert(opts.routes, {
         filter = {
