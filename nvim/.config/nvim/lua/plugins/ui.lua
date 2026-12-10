@@ -44,14 +44,19 @@ return {
     "nvim-lualine/lualine.nvim",
     opts = function(_, opts)
       opts.options.component_separators = ""
-      opts.options.section_separators = { left = "", right = "" }
+      opts.options.section_separators = { left = "\u{e0b4}", right = "\u{e0b6}" } -- round bubble caps
       opts.sections = {
-        lualine_a = { { "mode", separator = { left = "" }, padding = { left = 0, right = 1 } } },
+        lualine_a = { { "mode", separator = { left = "\u{e0b6}" }, padding = { left = 0, right = 1 } } },
         lualine_b = {
           "branch",
           {
             "diff",
             symbols = { added = icons.git.added, modified = icons.git.modified, removed = icons.git.removed },
+            -- gitsigns counts unsaved edits too; lualine's own diff only re-reads the file on save
+            source = function()
+              local gs = vim.b.gitsigns_status_dict
+              return gs and { added = gs.added, modified = gs.changed, removed = gs.removed }
+            end,
           },
         },
         lualine_c = {
@@ -81,7 +86,7 @@ return {
           },
         },
         lualine_y = { { "filetype", icon_only = true }, "progress" },
-        lualine_z = { { "location", separator = { right = "" }, padding = { left = 1, right = 0 } } },
+        lualine_z = { { "location", separator = { right = "\u{e0b4}" }, padding = { left = 1, right = 0 } } },
       }
     end,
   },
