@@ -36,3 +36,7 @@ for open, close in pairs({
     vim.keymap.set("x", close, wrap_selection(open, close), { desc = "Wrap selection with " .. open .. close })
   end
 end
+
+-- <C-c> in normal mode acts like <Esc> (clears search highlight) instead of the "Type :qa to exit" popup.
+-- Mappings only apply while nvim waits for a key, so <C-c> still interrupts a running command.
+vim.keymap.set("n", "<C-c>", "<Esc>", { remap = true, desc = "Escape" })
