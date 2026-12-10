@@ -3,6 +3,15 @@ return {
     "mrcjkb/rustaceanvim",
     opts = {
       server = {
+        -- A project that pins a toolchain (rust-toolchain.toml) gets the rust-analyzer built with it, when
+        -- installed: Mason's is always the newest and refuses old nightlies. Everything else uses Mason's.
+        cmd = function()
+          local file = vim.fs.find("rust-toolchain.toml", { upward = true, path = vim.fn.expand("%:p:h") })[1]
+          local channel = file and table.concat(vim.fn.readfile(file), "\n"):match('channel%s*=%s*"([^"]+)"')
+          local rustup = vim.env.RUSTUP_HOME or vim.fn.expand("~/.rustup")
+          local pinned = channel and vim.fn.glob(rustup .. "/toolchains/" .. channel .. "-*/bin/rust-analyzer", false, true)[1]
+          return { pinned or vim.fn.exepath("rust-analyzer") }
+        end,
         default_settings = {
           ["rust-analyzer"] = {
             check = { command = "clippy" }, -- LazyVim only turns checkOnSave on; this makes it run clippy, not `cargo check`
