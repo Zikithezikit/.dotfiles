@@ -22,4 +22,9 @@ return {
       },
     },
   },
+  -- snacks.image renders LaTeX math through this parser
+  {
+    "nvim-treesitter/nvim-treesitter",
+    opts = { ensure_installed = { "latex" } },
+  },
 }
