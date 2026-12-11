@@ -40,9 +40,19 @@ return {
   },
 
   -- "bubbles" statusline (the lualine README example), keeping the macro-recording and debugger indicators
+  -- and LazyVim's breadcrumb of the LSP symbols around the cursor (class › method › …)
   {
     "nvim-lualine/lualine.nvim",
     opts = function(_, opts)
+      -- the sections below replace LazyVim's, which dropped its trouble breadcrumb; same settings, rebuilt here
+      local symbols = require("trouble").statusline({
+        mode = "symbols",
+        groups = {},
+        title = false,
+        filter = { range = true },
+        format = "{kind_icon}{symbol.name:Normal}",
+        hl_group = "lualine_c_normal",
+      })
       opts.options.component_separators = ""
       opts.options.section_separators = { left = "\u{e0b4}", right = "\u{e0b6}" } -- round bubble caps
       opts.sections = {
@@ -60,6 +70,16 @@ return {
           },
         },
         lualine_c = {
+          {
+            symbols.get,
+            cond = function()
+              return vim.g.trouble_lualine
+                and vim.b.trouble_lualine ~= false
+                and symbols.has()
+                -- hide rather than let nvim chop it into "<…" when it doesn't fit beside the rest of the bar (~50 cols)
+                and vim.api.nvim_eval_statusline(symbols.get(), {}).width <= vim.o.columns - 50
+            end,
+          },
           "%=",
           {
             "diagnostics",
