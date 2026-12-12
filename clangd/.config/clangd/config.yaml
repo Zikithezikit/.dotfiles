@@ -8,3 +8,11 @@ InlayHints:
   Designators: Yes
 Hover:
   ShowAKA: Yes
+
+---
+# ESP-IDF's own sources (only reachable in nvim's ESP mode) build with -Werror and use GCC-only
+# attributes (optimize, noclone) that clang merely warns about: don't let those show up as errors.
+If:
+  PathMatch: .*/\.espressif/.*
+CompileFlags:
+  Add: [-Wno-unknown-attributes]

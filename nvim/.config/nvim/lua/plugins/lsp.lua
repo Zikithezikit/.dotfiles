@@ -4,6 +4,26 @@
 local off = { enabled = false }
 local watching = {} -- project roots whose compile_commands.json we are waiting for
 
+-- clangd root groups are tried in order: a compile database wins, then the repo root, then any build file
+-- (LazyVim's flat list had no CMakeLists.txt, leaving CMake projects outside git rootless)
+local clangd_markers = {
+  { "compile_commands.json", "compile_flags.txt" },
+  { ".git" },
+  { "CMakeLists.txt", "Makefile", "meson.build", "build.ninja", "configure.ac" },
+}
+-- let clangd ask the real compiler for its system include paths (fixes bogus 'stdio.h not found')
+local query_driver = "--query-driver=/usr/bin/**/*,/usr/local/bin/**/*,/usr/lib/**/*"
+
+-- ESP-IDF mode is opt-in: on only when nvim starts from a shell where `idf` ran (it sets IDF_PATH).
+-- Without it, clangd is plain C/C++: no ESP toolchains, no sdkconfig root, no build/ database redirect.
+local idf, idf_tools = vim.env.IDF_PATH, vim.env.IDF_TOOLS_PATH
+local esp_hint_shown = false
+if idf then
+  table.insert(clangd_markers[1], "sdkconfig") -- ESP-IDF project root; its compile database is in build/
+  -- the cross compilers also give clangd the xtensa/riscv target
+  query_driver = query_driver .. "," .. idf_tools .. "/**/*-elf-gcc," .. idf_tools .. "/**/*-elf-g++"
+end
+
 return {
   {
     "neovim/nvim-lspconfig",
@@ -57,13 +77,28 @@ return {
         },
 
         clangd = {
-          -- groups are tried in order: a compile database wins, then the repo root, then any build file
-          -- (LazyVim's flat list had no CMakeLists.txt, leaving CMake projects outside git rootless)
-          root_markers = {
-            { "compile_commands.json", "compile_flags.txt" },
-            { ".git" },
-            { "CMakeLists.txt", "Makefile", "meson.build", "build.ninja", "configure.ac" },
-          },
+          root_markers = clangd_markers,
+          -- ESP mode: IDF and toolchain sources reached by go-to-definition join the ESP project's clangd.
+          -- On their own they'd root at the IDF git repo, which has no compile database: errors everywhere.
+          root_dir = idf and function(bufnr, on_dir)
+            local file = vim.api.nvim_buf_get_name(bufnr)
+            if vim.startswith(file, idf .. "/") or vim.startswith(file, idf_tools .. "/") then
+              local project = vim.iter(vim.lsp.get_clients({ name = "clangd" })):find(function(c)
+                return c.root_dir and vim.uv.fs_stat(c.root_dir .. "/sdkconfig")
+              end)
+              if project then
+                return on_dir(project.root_dir)
+              end
+            end
+            on_dir(vim.fs.root(bufnr, clangd_markers))
+          end or nil,
+          -- ESP mode: use the project's build/ database for every file, so the IDF sources above get real flags
+          before_init = idf and function(params, config)
+            if config.root_dir and vim.uv.fs_stat(config.root_dir .. "/sdkconfig") then
+              params.initializationOptions = vim.tbl_extend("force", params.initializationOptions or {},
+                { compilationDatabasePath = config.root_dir .. "/build" })
+            end
+          end or nil,
           cmd = {
             "clangd",
             "--background-index",
@@ -75,21 +110,32 @@ return {
             "--all-scopes-completion",
             "--pch-storage=memory",
             "-j=4",
-            -- let clangd ask the real compiler for its system include paths (fixes bogus 'stdio.h not found')
-            "--query-driver=/usr/bin/**/*,/usr/local/bin/**/*,/usr/lib/**/*",
+            query_driver,
           },
-          on_attach = function(client)
+          on_attach = function(client, bufnr)
+            -- ESP-IDF project without ESP mode: the errors are certain, so say why (once)
+            if not idf and vim.fs.root(bufnr, "sdkconfig") then
+              if not esp_hint_shown then
+                esp_hint_shown = true
+                vim.notify("clangd: this is an ESP-IDF project. For ESP support quit, run `idf`, and start nvim again.", vim.log.levels.WARN)
+              end
+              return
+            end
             local root = client.root_dir
             if not root or watching[root] then
               return
             end
             local function has_db()
+              -- clangd also looks in build/ by itself (where ESP-IDF writes it)
               return vim.fn.filereadable(root .. "/compile_commands.json") == 1 or vim.fn.filereadable(root .. "/compile_flags.txt") == 1
+                or vim.fn.filereadable(root .. "/build/compile_commands.json") == 1
             end
             if has_db() then
               return
             end
-            vim.notify("clangd: no compile_commands.json in " .. root .. " (include errors are expected). Press <leader>cB (Make) or <leader>mg (CMake) to generate it.", vim.log.levels.WARN)
+            vim.notify("clangd: no compile_commands.json in " .. root .. " (include errors are expected). "
+              .. (vim.uv.fs_stat(root .. "/sdkconfig") and "Run idf.py build, then :LspRestart."
+                or "Press <leader>cB (Make) or <leader>mg (CMake) to generate it."), vim.log.levels.WARN)
             -- clangd only reads the compile database at startup (LSP file watching is off), so restart it once it appears
             local w = vim.uv.new_fs_event()
             watching[root] = w
