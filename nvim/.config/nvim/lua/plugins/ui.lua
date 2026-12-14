@@ -106,7 +106,16 @@ return {
           },
         },
         lualine_y = { { "filetype", icon_only = true }, "progress" },
-        lualine_z = { { "location", separator = { right = "\u{e0b4}" }, padding = { left = 1, right = 0 } } },
+        lualine_z = {
+          "location",
+          {
+            function()
+              return "\u{f43a} " .. os.date("%R") -- same clock LazyVim's own lualine_z had
+            end,
+            separator = { right = "\u{e0b4}" },
+            padding = { left = 1, right = 0 },
+          },
+        },
       }
     end,
   },
