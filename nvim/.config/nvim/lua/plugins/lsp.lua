@@ -24,6 +24,43 @@ if idf then
   query_driver = query_driver .. "," .. idf_tools .. "/**/*-elf-gcc," .. idf_tools .. "/**/*-elf-g++"
 end
 
+-- C-only projects. Neovim calls every .h cpp (Vim moved to C in 2025, not yet ported: neovim#41990),
+-- and clangd parses a .h with no compile command as Objective-C++. Both ask this, cached per root.
+local cxx_ext = { cpp = true, cc = true, cxx = true, ["c++"] = true, hpp = true, hh = true, hxx = true }
+local cxx_roots = {}
+local function has_cxx(root)
+  if cxx_roots[root] == nil then
+    -- git-tracked files only: build/ holds CMake's CMakeCXXCompilerId.cpp even in pure C projects
+    local pathspec = vim.tbl_map(function(e)
+      return "*." .. e
+    end, vim.tbl_keys(cxx_ext))
+    local git = vim.system({ "git", "ls-files", "--", unpack(pathspec) }, { cwd = root, text = true }):wait()
+    local found = git.code == 0 and git.stdout ~= ""
+    if git.code ~= 0 then -- not a repo: look a few levels down, skipping hidden and build dirs
+      local function skip(dir)
+        local base = vim.fs.basename(dir)
+        return not base:find("^[.]") and not base:find("^build")
+      end
+      for name in vim.fs.dir(root, { depth = 3, skip = skip }) do
+        if cxx_ext[name:match("%.([^./]+)$")] then
+          found = true
+          break
+        end
+      end
+    end
+    cxx_roots[root] = found
+  end
+  return cxx_roots[root]
+end
+-- files outside any repo (system headers from go-to-definition) follow the project nvim was opened in
+vim.filetype.add({
+  extension = {
+    h = function(path)
+      return has_cxx(vim.fs.root(path, ".git") or vim.fn.getcwd()) and "cpp" or "c"
+    end,
+  },
+})
+
 return {
   {
     "neovim/nvim-lspconfig",
@@ -92,13 +129,22 @@ return {
             end
             on_dir(vim.fs.root(bufnr, clangd_markers))
           end or nil,
-          -- ESP mode: use the project's build/ database for every file, so the IDF sources above get real flags
-          before_init = idf and function(params, config)
-            if config.root_dir and vim.uv.fs_stat(config.root_dir .. "/sdkconfig") then
-              params.initializationOptions = vim.tbl_extend("force", params.initializationOptions or {},
-                { compilationDatabasePath = config.root_dir .. "/build" })
+          before_init = function(params, config)
+            if not config.root_dir then
+              return
             end
-          end or nil,
+            local init = {}
+            -- ESP mode: use the project's build/ database for every file, so the IDF sources above get real flags
+            if idf and vim.uv.fs_stat(config.root_dir .. "/sdkconfig") then
+              init.compilationDatabasePath = config.root_dir .. "/build"
+            end
+            -- C-only project: files with no compile command are C, not Objective-C++ (a compile database
+            -- already gets headers right: they inherit -x c-header from the .c file they are matched to)
+            if not has_cxx(config.root_dir) then
+              init.fallbackFlags = { "-xc" }
+            end
+            params.initializationOptions = vim.tbl_extend("force", params.initializationOptions or {}, init)
+          end,
           cmd = {
             "clangd",
             "--background-index",
