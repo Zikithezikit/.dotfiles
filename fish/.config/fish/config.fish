@@ -23,6 +23,9 @@ end
 # this stays portable across PCs. Prepended: go, bun. Appended: the rest.
 set -gx BUN_INSTALL $HOME/.bun
 fish_add_path -g /usr/local/go/bin $BUN_INSTALL/bin
+# shortcut: newest nvm-installed Node, not nvm's default alias; change if you pin an older default.
+set -l nvm_bins $HOME/.nvm/versions/node/*/bin
+set -q nvm_bins[1]; and fish_add_path -g $nvm_bins[-1]
 fish_add_path -ga $HOME/.local/bin $HOME/.npm-global/bin \
     $HOME/.opencode/bin $HOME/.lmstudio/bin \
     $HOME/.espressif/tools/tools/qemu-xtensa/esp_develop_9.2.2_20260417/qemu/bin
