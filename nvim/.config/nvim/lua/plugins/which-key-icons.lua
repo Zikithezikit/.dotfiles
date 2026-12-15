@@ -11,7 +11,7 @@
 --     E5108: vim/keymap.lua:0: invalid key: icon
 -- lazy.nvim forwards everything except mode/id/ft/rhs/lhs straight to vim.keymap.set, so it
 -- blows up the moment the mapping is materialised. Spec entries with no `rhs` are nodes, not
--- mappings, so they attach an icon to the existing obsidian keymap instead of adding one.
+-- mappings, so they attach an icon to an existing keymap instead of adding one.
 --
 -- Requires a Neovim restart (not :Lazy reload) -- which-key defers its real work to VimEnter.
 --
@@ -22,29 +22,6 @@ return {
   {
     "folke/which-key.nvim",
     opts = {
-      spec = {
-        -- <leader>o is ours (LazyVim does not define it), so a bare group is safe here.
-        {
-          "<leader>o",
-          group = "obsidian",
-          icon = { icon = "󰍔", color = "purple" }, -- md-language_markdown
-        },
-        { "<leader>oo", icon = { icon = "󰌧", color = "blue" } }, -- md-launch
-        { "<leader>on", icon = { icon = "󰎜", color = "green" } }, -- md-note_plus
-        { "<leader>os", icon = { icon = "󰍉", color = "cyan" } }, -- md-magnify
-        { "<leader>ot", icon = { icon = "󰃶", color = "orange" } }, -- md-calendar_today
-        { "<leader>ob", icon = { icon = "󰌹", color = "yellow" } }, -- md-link_variant
-        { "<leader>oq", icon = { icon = "󱉶", color = "cyan" } }, -- md-magnify_scan
-        { "<leader>ol", icon = { icon = "󰌷", color = "blue" } }, -- md-link
-        { "<leader>ox", icon = { icon = "󰸧", color = "red" } }, -- md-content_save_move
-        { "<leader>ou", icon = { icon = "󱐋", color = "orange" } }, -- md-lightning_bolt
-        { "<leader>of", icon = { icon = "󰜴", color = "green" } }, -- md-arrow_right_bold
-        { "<leader>oi", icon = { icon = "󰈚", color = "purple" } }, -- md-text_box
-        { "<leader>op", icon = { icon = "󰆒", color = "green" } }, -- md-content_paste
-        { "<leader>oc", icon = { icon = "󰉋", color = "yellow" } }, -- md-folder
-        { "<leader>ow", icon = { icon = "󰪶", color = "green" } }, -- md-file_cabinet
-        { "<leader>ch", icon = { icon = "󰄲", color = "green" } }, -- md-checkbox_marked
-      },
       icons = {
         rules = {
           -- `pattern` is only valid HERE, in icons.rules (an IconRule). Putting one in `spec`
@@ -54,12 +31,6 @@ return {
           -- pattern matches the *description* (lowercased, raw Lua pattern) -- not the plugin
           -- name -- so keep it word-anchored or "git" also hits "legitimate". These run before
           -- which-key's 41 built-ins, which stay reachable as a fallback.
-          --
-          -- The obsidian/template/backlink patterns are a safety net for any obsidian keymap
-          -- that is not listed in the spec above; today every one of them is.
-          { pattern = "%f[%a]obsidian", icon = { icon = "󰍔", color = "purple" } },
-          { pattern = "%f[%a]template", icon = { icon = "󰈚", color = "purple" } },
-          { pattern = "%f[%a]backlink", icon = { icon = "󰌹", color = "yellow" } },
 
           -- provider form: resolved through mini.icons, keeping its own highlight.
           -- mini.icons is what LazyVim 16 ships, and which-key tries it first in its provider
