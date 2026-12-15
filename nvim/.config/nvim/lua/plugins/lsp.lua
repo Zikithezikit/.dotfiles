@@ -5,11 +5,12 @@ local off = { enabled = false }
 local watching = {} -- project roots whose compile_commands.json we are waiting for
 
 -- clangd root groups are tried in order: a compile database wins, then the repo root, then any build file
--- (LazyVim's flat list had no CMakeLists.txt, leaving CMake projects outside git rootless)
+-- (LazyVim's flat list had no CMakeLists.txt, leaving CMake projects outside git rootless). make also
+-- reads "makefile" (Exercism's name) and "GNUmakefile".
 local clangd_markers = {
   { "compile_commands.json", "compile_flags.txt" },
   { ".git" },
-  { "CMakeLists.txt", "Makefile", "meson.build", "build.ninja", "configure.ac" },
+  { "CMakeLists.txt", "Makefile", "makefile", "GNUmakefile", "meson.build", "build.ninja", "configure.ac" },
 }
 -- let clangd ask the real compiler for its system include paths (fixes bogus 'stdio.h not found')
 local query_driver = "--query-driver=/usr/bin/**/*,/usr/local/bin/**/*,/usr/lib/**/*"
@@ -31,6 +32,9 @@ end
 local cxx_ext = { cpp = true, cc = true, cxx = true, ["c++"] = true, hpp = true, hh = true, hxx = true }
 local c_roots = {}
 local function is_c_project(root)
+  if not root then
+    return true -- no project to ask: C, as in Vim
+  end
   if c_roots[root] == nil then
     local c, cxx = 0, 0
     local function count(name)
@@ -59,8 +63,9 @@ local function is_c_project(root)
   end
   return c_roots[root]
 end
--- .h: C++ or Objective-C syntax in its first 100 lines decides (Vim's rule), otherwise the project does.
--- Files outside any repo (system headers from go-to-definition) follow the project nvim was opened in.
+-- .h: C++ or Objective-C syntax in its first 100 lines decides (Vim's rule), otherwise the project does:
+-- clangd's root. A file in no project (a system header reached by go-to-definition) follows the project
+-- nvim was opened in. Only project roots get scanned: a home directory with a cloud mount takes seconds.
 vim.filetype.add({
   extension = {
     h = function(path, bufnr)
@@ -74,7 +79,8 @@ vim.filetype.add({
           return "cpp"
         end
       end
-      return is_c_project(vim.fs.root(path, ".git") or vim.fn.getcwd()) and "c" or "cpp"
+      local root = vim.fs.root(path, clangd_markers) or vim.fs.root(vim.fn.getcwd(), clangd_markers)
+      return is_c_project(root) and "c" or "cpp"
     end,
   },
 })
@@ -219,18 +225,16 @@ return {
             on_dir(vim.fs.root(bufnr, clangd_markers))
           end or nil,
           before_init = function(params, config)
-            if not config.root_dir then
-              return
-            end
-            local init = {}
+            local root, init = config.root_dir, {}
             -- ESP mode: use the project's build/ database for every file, so the IDF sources above get real flags
-            if idf and vim.uv.fs_stat(config.root_dir .. "/sdkconfig") then
-              init.compilationDatabasePath = config.root_dir .. "/build"
+            if idf and root and vim.uv.fs_stat(root .. "/sdkconfig") then
+              init.compilationDatabasePath = root .. "/build"
             end
             -- C project: a file with no compile command takes its language from its extension, so a .h
             -- is C, not Objective-C++ (-xnone cancels clangd's -x for headers; .cpp files stay C++).
             -- A compile database already gets headers right: they inherit -x c-header from their .c file.
-            if is_c_project(config.root_dir) then
+            -- No root: the same project as the .h filetype rule above.
+            if is_c_project(root or vim.fs.root(vim.fn.getcwd(), clangd_markers)) then
               init.fallbackFlags = { "-xnone" }
             end
             params.initializationOptions = vim.tbl_extend("force", params.initializationOptions or {}, init)
@@ -258,7 +262,7 @@ return {
                 -- the topmost build file in the repo: big projects have a Makefile (CMakeLists.txt,
                 -- meson.build) in every directory, and only the top one builds the whole project
                 local git = vim.fs.root(0, ".git")
-                local found = vim.fs.find({ "CMakeLists.txt", "meson.build", "Makefile" }, {
+                local found = vim.fs.find({ "CMakeLists.txt", "meson.build", "Makefile", "makefile", "GNUmakefile" }, {
                   upward = true,
                   path = vim.fs.dirname(vim.api.nvim_buf_get_name(0)),
                   stop = git and vim.fs.dirname(git) or vim.env.HOME,
