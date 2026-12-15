@@ -24,41 +24,130 @@ if idf then
   query_driver = query_driver .. "," .. idf_tools .. "/**/*-elf-gcc," .. idf_tools .. "/**/*-elf-g++"
 end
 
--- C-only projects. Neovim calls every .h cpp (Vim moved to C in 2025, not yet ported: neovim#41990),
--- and clangd parses a .h with no compile command as Objective-C++. Both ask this, cached per root.
+-- C or C++? Neovim calls every .h cpp (Vim moved to C in 2025, not yet ported: neovim#41990), and clangd
+-- parses a .h with no compile command as Objective-C++. A project is C when its C sources outnumber its
+-- C++ ones: big C projects carry a few C++ files (the kernel: 37805 .c, 8 C++ tools and tests).
+-- Git-tracked files only: build/ holds CMake's CMakeCXXCompilerId.cpp even in pure C projects.
 local cxx_ext = { cpp = true, cc = true, cxx = true, ["c++"] = true, hpp = true, hh = true, hxx = true }
-local cxx_roots = {}
-local function has_cxx(root)
-  if cxx_roots[root] == nil then
-    -- git-tracked files only: build/ holds CMake's CMakeCXXCompilerId.cpp even in pure C projects
-    local pathspec = vim.tbl_map(function(e)
-      return "*." .. e
-    end, vim.tbl_keys(cxx_ext))
-    local git = vim.system({ "git", "ls-files", "--", unpack(pathspec) }, { cwd = root, text = true }):wait()
-    local found = git.code == 0 and git.stdout ~= ""
-    if git.code ~= 0 then -- not a repo: look a few levels down, skipping hidden and build dirs
+local c_roots = {}
+local function is_c_project(root)
+  if c_roots[root] == nil then
+    local c, cxx = 0, 0
+    local function count(name)
+      local ext = name:match("%.([^./]+)$")
+      c, cxx = c + (ext == "c" and 1 or 0), cxx + (cxx_ext[ext] and 1 or 0)
+    end
+    local pathspec = { "*.c" }
+    for ext in pairs(cxx_ext) do
+      table.insert(pathspec, "*." .. ext)
+    end
+    local git = vim.system({ "git", "ls-files", "-z", "--", unpack(pathspec) }, { cwd = root, text = true }):wait()
+    if git.code == 0 then
+      for name in git.stdout:gmatch("[^%z]+") do
+        count(name)
+      end
+    else -- not a repo: look a few levels down, skipping hidden and build dirs
       local function skip(dir)
         local base = vim.fs.basename(dir)
         return not base:find("^[.]") and not base:find("^build")
       end
       for name in vim.fs.dir(root, { depth = 3, skip = skip }) do
-        if cxx_ext[name:match("%.([^./]+)$")] then
-          found = true
-          break
-        end
+        count(name)
       end
     end
-    cxx_roots[root] = found
+    c_roots[root] = c >= cxx
   end
-  return cxx_roots[root]
+  return c_roots[root]
 end
--- files outside any repo (system headers from go-to-definition) follow the project nvim was opened in
+-- .h: C++ or Objective-C syntax in its first 100 lines decides (Vim's rule), otherwise the project does.
+-- Files outside any repo (system headers from go-to-definition) follow the project nvim was opened in.
 vim.filetype.add({
   extension = {
-    h = function(path)
-      return has_cxx(vim.fs.root(path, ".git") or vim.fn.getcwd()) and "cpp" or "c"
+    h = function(path, bufnr)
+      -- bufnr is -1 when only a filename is matched (pickers, icons): no contents to read
+      local lines = bufnr and bufnr >= 0 and vim.api.nvim_buf_get_lines(bufnr, 0, 100, false) or {}
+      for _, line in ipairs(lines) do
+        local word = line:match("^%s*(@?[%w_]+)%f[^%w_]")
+        if word == "@class" or word == "@interface" or word == "@end" then
+          return "objcpp"
+        elseif word == "class" or word == "namespace" or word == "template" or word == "using" then
+          return "cpp"
+        end
+      end
+      return is_c_project(vim.fs.root(path, ".git") or vim.fn.getcwd()) and "c" or "cpp"
     end,
   },
+})
+
+-- Short lines: the notification window cuts off the rest of a long one. Until VeryLazy loads noice,
+-- vim.notify can be the built-in one (LazyVim only queues the first 500ms of startup), and a slow
+-- startup then stops at a hit-enter prompt on a two-line message: hold it until VeryLazy.
+local function warn(msg)
+  if vim.g.did_very_lazy then
+    return vim.notify(msg, vim.log.levels.WARN)
+  end
+  vim.api.nvim_create_autocmd("User", {
+    pattern = "VeryLazy",
+    once = true,
+    -- noice, loaded on VeryLazy, takes over vim.notify one event-loop tick later
+    callback = vim.schedule_wrap(function()
+      vim.notify(msg, vim.log.levels.WARN)
+    end),
+  })
+end
+
+-- clangd attach checks. An LspAttach autocmd, not the server's on_attach: that would replace
+-- nvim-lspconfig's, which defines :LspClangdSwitchSourceHeader (LazyVim's <leader>ch).
+vim.api.nvim_create_autocmd("LspAttach", {
+  callback = function(ev)
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if not client or client.name ~= "clangd" then
+      return
+    end
+    -- ESP-IDF project without ESP mode: the errors are certain, so say why (once)
+    if not idf and vim.fs.root(ev.buf, "sdkconfig") then
+      if not esp_hint_shown then
+        esp_hint_shown = true
+        warn("clangd: this is an ESP-IDF project.\nFor ESP support quit, run `idf`, and start nvim again.")
+      end
+      return
+    end
+    local root = client.root_dir
+    if not root or watching[root] then
+      return
+    end
+    local function has_db()
+      -- clangd also looks in build/ by itself (where ESP-IDF writes it)
+      return vim.fn.filereadable(root .. "/compile_commands.json") == 1
+        or vim.fn.filereadable(root .. "/compile_flags.txt") == 1
+        or vim.fn.filereadable(root .. "/build/compile_commands.json") == 1
+    end
+    if has_db() then
+      return
+    end
+    warn(
+      ("clangd: no compile_commands.json in %s\nInclude errors are expected. %s"):format(
+        vim.fn.fnamemodify(root, ":~"),
+        vim.uv.fs_stat(root .. "/sdkconfig") and "Run idf.py build, then :LspRestart."
+          or "Press <leader>cB to generate it."
+      )
+    )
+    -- clangd only reads the compile database at startup (LSP file watching is off), so restart it once it appears
+    local w = vim.uv.new_fs_event()
+    watching[root] = w
+    w:start(
+      root,
+      {},
+      vim.schedule_wrap(function()
+        -- one directory write fires several events: act on the first only
+        if watching[root] == w and has_db() then
+          w:close()
+          watching[root] = nil
+          vim.cmd("lsp restart clangd")
+        end
+      end)
+    )
+  end,
 })
 
 return {
@@ -138,10 +227,11 @@ return {
             if idf and vim.uv.fs_stat(config.root_dir .. "/sdkconfig") then
               init.compilationDatabasePath = config.root_dir .. "/build"
             end
-            -- C-only project: files with no compile command are C, not Objective-C++ (a compile database
-            -- already gets headers right: they inherit -x c-header from the .c file they are matched to)
-            if not has_cxx(config.root_dir) then
-              init.fallbackFlags = { "-xc" }
+            -- C project: a file with no compile command takes its language from its extension, so a .h
+            -- is C, not Objective-C++ (-xnone cancels clangd's -x for headers; .cpp files stay C++).
+            -- A compile database already gets headers right: they inherit -x c-header from their .c file.
+            if is_c_project(config.root_dir) then
+              init.fallbackFlags = { "-xnone" }
             end
             params.initializationOptions = vim.tbl_extend("force", params.initializationOptions or {}, init)
           end,
@@ -158,54 +248,36 @@ return {
             "-j=4",
             query_driver,
           },
-          on_attach = function(client, bufnr)
-            -- ESP-IDF project without ESP mode: the errors are certain, so say why (once)
-            if not idf and vim.fs.root(bufnr, "sdkconfig") then
-              if not esp_hint_shown then
-                esp_hint_shown = true
-                vim.notify("clangd: this is an ESP-IDF project. For ESP support quit, run `idf`, and start nvim again.", vim.log.levels.WARN)
-              end
-              return
-            end
-            local root = client.root_dir
-            if not root or watching[root] then
-              return
-            end
-            local function has_db()
-              -- clangd also looks in build/ by itself (where ESP-IDF writes it)
-              return vim.fn.filereadable(root .. "/compile_commands.json") == 1 or vim.fn.filereadable(root .. "/compile_flags.txt") == 1
-                or vim.fn.filereadable(root .. "/build/compile_commands.json") == 1
-            end
-            if has_db() then
-              return
-            end
-            vim.notify("clangd: no compile_commands.json in " .. root .. " (include errors are expected). "
-              .. (vim.uv.fs_stat(root .. "/sdkconfig") and "Run idf.py build, then :LspRestart."
-                or "Press <leader>cB (Make) or <leader>mg (CMake) to generate it."), vim.log.levels.WARN)
-            -- clangd only reads the compile database at startup (LSP file watching is off), so restart it once it appears
-            local w = vim.uv.new_fs_event()
-            watching[root] = w
-            w:start(root, {}, vim.schedule_wrap(function()
-              -- one directory write fires several events: act on the first only
-              if watching[root] == w and has_db() then
-                w:close()
-                watching[root] = nil
-                vim.cmd("lsp restart clangd")
-              end
-            end))
-          end,
-          -- A Makefile-only project has no compile_commands.json: <leader>cB generates one with bear.
+          -- <leader>cB generates compile_commands.json with the project's own build system.
+          -- This list replaces LazyVim's clangd keys, so it repeats their <leader>ch.
           keys = {
+            { "<leader>ch", "<cmd>LspClangdSwitchSourceHeader<cr>", desc = "Switch Source/Header (C/C++)" },
             {
               "<leader>cB",
               function()
-                local root = vim.fs.root(0, { "Makefile", "CMakeLists.txt", ".git" }) or vim.fn.getcwd()
-                local cmd = vim.fn.filereadable(root .. "/CMakeLists.txt") == 1
+                -- the topmost build file in the repo: big projects have a Makefile (CMakeLists.txt,
+                -- meson.build) in every directory, and only the top one builds the whole project
+                local git = vim.fs.root(0, ".git")
+                local found = vim.fs.find({ "CMakeLists.txt", "meson.build", "Makefile" }, {
+                  upward = true,
+                  path = vim.fs.dirname(vim.api.nvim_buf_get_name(0)),
+                  stop = git and vim.fs.dirname(git) or vim.env.HOME,
+                  limit = math.huge,
+                })
+                local root = found[1] and vim.fs.dirname(found[#found]) or git or vim.fn.getcwd()
+                local function has(file)
+                  return vim.uv.fs_stat(root .. "/" .. file)
+                end
+                -- the Linux kernel has its own generator, run after a build (needs a .config: make defconfig)
+                local kernel = has("scripts/clang-tools/gen_compile_commands.py")
+                local cmd = has("CMakeLists.txt")
                     and "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && ln -sf build/compile_commands.json ."
+                  or has("meson.build") and "meson setup build && ln -sf build/compile_commands.json ."
+                  or kernel and ("make -j%d compile_commands.json"):format(vim.uv.available_parallelism())
                   or "bear -- make -B"
                 Snacks.terminal(cmd, { cwd = root })
               end,
-              desc = "Generate compile_commands.json (bear/cmake)",
+              desc = "Generate compile_commands.json",
             },
           },
         },

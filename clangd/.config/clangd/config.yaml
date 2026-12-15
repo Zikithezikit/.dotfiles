@@ -2,6 +2,9 @@
 Diagnostics:
   ClangTidy:
     Remove: [modernize-use-trailing-return-type, readability-identifier-length, readability-magic-numbers]
+  # GCC-built projects (a kernel without LLVM=1, cross toolchains) pass flags clang only knows for other
+  # targets, e.g. -mrecord-mcount: clangd reports "unsupported option" as an error on every file's line 1.
+  Suppress: [drv_unsupported_opt_for_target]
 Completion:
   AllScopes: Yes
 InlayHints:
