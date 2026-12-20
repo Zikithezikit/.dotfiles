@@ -291,7 +291,8 @@ bindsym $mod+Shift+period exec systemctl suspend
 
 # Change language
 ## Set layouts on startup
-
+# ibus starts with the session and, unless told to keep the system layout, resets it to plain us
+exec --no-startup-id gsettings set org.freedesktop.ibus.general use-system-keyboard-layout true
 exec --no-startup-id setxkbmap -layout us,il -option grp:win_space_toggle
 
 # Touchpad: tap-to-click + natural scrolling; no-op when there is no touchpad
